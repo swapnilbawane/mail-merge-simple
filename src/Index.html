@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root { --b:#dadce0; --t:#202124; --m:#5f6368; --a:#1a73e8; --bg:#f8f9fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Arial,Helvetica,sans-serif; color:var(--t); background:var(--bg); font-size:14px; }
+  header { background:#fff; border-bottom:1px solid var(--b); padding:12px 20px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  header .meta { color:var(--m); font-size:13px; }
+  main { display:grid; grid-template-columns: 1fr 1fr; gap:16px; padding:16px 20px; max-width:1400px; margin:auto; }
+  @media (max-width:900px){ main{ grid-template-columns:1fr; } }
+  .card { background:#fff; border:1px solid var(--b); border-radius:8px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:14px; margin:0 0 12px; text-transform:uppercase; letter-spacing:.04em; color:var(--m); }
+  label { display:block; font-size:12px; color:var(--m); margin:10px 0 4px; }
+  input[type=text], input[type=email], select { width:100%; padding:8px 10px; border:1px solid var(--b); border-radius:6px; font-size:14px; }
+  .row { display:flex; gap:8px; align-items:end; }
+  .row > * { flex:1; }
+  .row > button { flex:0 0 auto; }
+  button { padding:8px 14px; border-radius:6px; border:1px solid var(--b); background:#fff; cursor:pointer; font-size:14px; }
+  button:hover { background:#f1f3f4; }
+  button.primary { background:var(--a); color:#fff; border-color:var(--a); }
+  button.primary:hover { background:#1765cc; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:4px; border:1px solid var(--b); border-bottom:none; border-radius:6px 6px 0 0; padding:6px; background:var(--bg); }
+  .toolbar button { padding:4px 9px; min-width:32px; font-size:13px; }
+  .toolbar select { width:auto; padding:4px; font-size:13px; }
+  #editor { min-height:320px; border:1px solid var(--b); border-radius:0 0 6px 6px; padding:12px 14px; outline:none; line-height:1.5; background:#fff; overflow:auto; }
+  #editor:focus { border-color:var(--a); }
+  #editor p { margin:0 0 12px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .chip { font-size:12px; padding:3px 8px; border-radius:12px; background:#e8f0fe; color:#1967d2; cursor:pointer; border:none; }
+  .stats { font-size:13px; color:var(--m); margin-top:10px; line-height:1.6; }
+  .stats b { color:var(--t); }
+  .preview-head { border-bottom:1px solid var(--b); padding-bottom:8px; margin-bottom:12px; font-size:13px; }
+  .preview-head div { margin:2px 0; }
+  #previewBody { line-height:1.5; }
+  #previewBody p { margin:0 0 12px; }
+  .nav { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--m); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  .check { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--m); margin-top:10px; }
+  .progress { height:8px; background:#e8eaed; border-radius:4px; overflow:hidden; margin-top:12px; display:none; }
+  .progress > div { height:100%; width:0; background:var(--a); transition:width .3s; }
+  #log { font-size:13px; margin-top:10px; white-space:pre-wrap; }
+  .ok { color:#188038; } .err { color:#d93025; }
+  details summary { cursor:pointer; color:var(--m); font-size:13px; margin-top:10px; }
+  .saved { font-size:12px; color:var(--m); }
+</style>
+</head>
+<body>
+<header>
+  <h1>✉️ Mail Merge</h1>
+  <div class="meta" id="meta">Loading…</div>
+</header>
+
+<main>
+  <!-- LEFT: recipients + compose -->
+  <section>
+    <div class="card">
+      <h2>1 · Recipients</h2>
+      <div class="row">
+        <div><label>Google Sheet link</label><input type="text" id="url" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
+        <button onclick="loadTabs()">Connect</button>
+      </div>
+      <div class="row">
+        <div><label>Tab</label><select id="tab" onchange="loadRecipients()"></select></div>
+        <button onclick="loadRecipients()" title="Reload the sheet data">↻ Refresh</button>
+      </div>
+      <div class="stats" id="stats">Paste a sheet link and click Connect. The sheet needs an <b>Email</b> column; every other column (Name, Batch…) can be used as a placeholder.</div>
+    </div>
+
+    <div class="card">
+      <h2>2 · Compose <span class="saved" id="saved"></span></h2>
+      <label>Subject</label>
+      <input type="text" id="subject" placeholder="Hello {{Name}} — …">
+
+      <label>Body</label>
+      <div class="toolbar">
+        <button onclick="cmd('bold')" title="Bold (Ctrl+B)"><b>B</b></button>
+        <button onclick="cmd('italic')" title="Italic (Ctrl+I)"><i>I</i></button>
+        <button onclick="cmd('underline')" title="Underline (Ctrl+U)"><u>U</u></button>
+        <button onclick="cmd('insertUnorderedList')" title="Bullets">• List</button>
+        <button onclick="cmd('insertOrderedList')" title="Numbered">1. List</button>
+        <button onclick="addLink()" title="Link">🔗 Link</button>
+        <button onclick="cmd('removeFormat')" title="Clear formatting">⌫ Clear fmt</button>
+        <select id="phSelect" onchange="insertPh(this.value); this.value=''">
+          <option value="">+ Insert field</option>
+        </select>
+      </div>
+      <div id="editor" contenteditable="true"></div>
+      <div class="chips" id="chips"></div>
+
+      <details>
+        <summary>Sender options (name, reply-to, CC/BCC)</summary>
+        <div class="row">
+          <div><label>Sender name</label><input type="text" id="senderName" placeholder="Your Organisation"></div>
+          <div><label>Reply-to</label><input type="email" id="replyTo" placeholder="optional"></div>
+        </div>
+        <div class="row">
+          <div><label>CC (every email)</label><input type="text" id="cc" placeholder="optional"></div>
+          <div><label>BCC (every email)</label><input type="text" id="bcc" placeholder="optional"></div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- RIGHT: preview + send -->
+  <section>
+    <div class="card">
+      <h2>3 · Preview</h2>
+      <div class="nav">
+        <button onclick="step(-1)">◀</button>
+        <span id="navLabel">No recipients loaded</span>
+        <button onclick="step(1)">▶</button>
+      </div>
+      <div class="preview-head" style="margin-top:12px">
+        <div><b>To:</b> <span id="pvTo">—</span></div>
+        <div><b>Subject:</b> <span id="pvSubject">—</span></div>
+      </div>
+      <div id="previewBody"></div>
+    </div>
+
+    <div class="card">
+      <h2>4 · Send</h2>
+      <label class="check"><input type="checkbox" id="skipSent" checked> Skip rows already marked SENT in the sheet</label>
+      <div class="actions">
+        <button onclick="sendTest()">Send test to me</button>
+        <button class="primary" id="sendBtn" onclick="sendAll()">Send to all</button>
+        <button id="stopBtn" onclick="stopping=true" style="display:none">Stop</button>
+        <button onclick="clearStatus()" title="Clear the Mail Status column so the same list can get a new mail">Reset status</button>
+      </div>
+      <div class="progress" id="progress"><div id="bar"></div></div>
+      <div id="log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+let recipients = [], headers = [], emailHeader = 'Email', idx = 0, stopping = false, me = '', quota = 0, saveTimer;
+const $ = id => document.getElementById(id);
+const run = (fn, ...args) => new Promise((res, rej) =>
+  google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
+
+/* ---------- init & drafts ---------- */
+run('getInit').then(d => {
+  me = d.me; quota = d.quota;
+  $('meta').textContent = me + ' · ' + quota + ' emails left today';
+  const dr = d.draft || {};
+  $('url').value = dr.url || '';
+  $('subject').value = dr.subject || '';
+  $('editor').innerHTML = dr.html || '<p>Dear {{Name}},</p><p><br></p><p>Warm regards,<br>Your Name</p>';
+  ['senderName','replyTo','cc','bcc'].forEach(k => $(k).value = dr[k] || '');
+  if (dr.url) loadTabs(dr.tab);
+  render();
+}).catch(showErr);
+
+function draft() {
+  return { url:$('url').value, tab:$('tab').value, subject:$('subject').value, html:cleanHtml($('editor').innerHTML),
+           senderName:$('senderName').value, replyTo:$('replyTo').value, cc:$('cc').value, bcc:$('bcc').value };
+}
+function scheduleSave() {
+  render();
+  clearTimeout(saveTimer);
+  $('saved').textContent = '· editing…';
+  saveTimer = setTimeout(() => run('saveDraft', draft()).then(() => $('saved').textContent = '· draft saved'), 1200);
+}
+['subject','senderName','replyTo','cc','bcc','url'].forEach(id => $(id).addEventListener('input', scheduleSave));
+$('editor').addEventListener('input', scheduleSave);
+
+/* ---------- editor ---------- */
+function cmd(c) { $('editor').focus(); document.execCommand(c, false, null); scheduleSave(); }
+function addLink() {
+  const sel = window.getSelection().toString();
+  const url = prompt('Link URL (https://…)', 'https://');
+  if (!url || url === 'https://') return;
+  $('editor').focus();
+  if (sel) document.execCommand('createLink', false, url);
+  else document.execCommand('insertHTML', false, '<a href="' + url + '">' + url + '</a>');
+  scheduleSave();
+}
+function insertPh(h) {
+  if (!h) return;
+  $('editor').focus();
+  document.execCommand('insertText', false, '{{' + h + '}}');
+  scheduleSave();
+}
+
+// Pasting from Word/Docs/Gmail: keep basic formatting only.
+$('editor').addEventListener('paste', e => {
+  e.preventDefault();
+  const html = e.clipboardData.getData('text/html');
+  const text = e.clipboardData.getData('text/plain');
+  if (html) document.execCommand('insertHTML', false, cleanHtml(html));
+  else document.execCommand('insertText', false, text);
+});
+
+const ALLOWED = { B:1, STRONG:1, I:1, EM:1, U:1, UL:1, OL:1, LI:1, A:1, BR:1, P:1, DIV:1, SPAN:1 };
+function cleanHtml(html) {
+  const doc = new DOMParser().parseFromString('<div>' + html + '</div>', 'text/html');
+  const walk = node => {
+    [...node.childNodes].forEach(ch => {
+      if (ch.nodeType === 8) { ch.remove(); return; }           // comments
+      if (ch.nodeType !== 1) return;
+      walk(ch);
+      if (/^(SCRIPT|STYLE|META|LINK|TITLE)$/.test(ch.tagName)) { ch.remove(); return; }
+      // Keep bold/italic expressed via inline styles (Google Docs does this)
+      const st = ch.getAttribute('style') || '';
+      let wrapped = ch;
+      if (ch.tagName === 'SPAN' || !ALLOWED[ch.tagName]) {
+        const frag = document.createDocumentFragment();
+        let inner = frag;
+        if (/font-weight:\s*(bold|[6-9]00)/.test(st)) { const b = document.createElement('b'); inner.appendChild(b); inner = b; }
+        if (/font-style:\s*italic/.test(st)) { const i = document.createElement('i'); inner.appendChild(i); inner = i; }
+        if (/text-decoration[^;]*underline/.test(st)) { const u = document.createElement('u'); inner.appendChild(u); inner = u; }
+        while (ch.firstChild) inner.appendChild(ch.firstChild);
+        if (/^(H\d)$/.test(ch.tagName)) { const p = document.createElement('p'); const b = document.createElement('b'); b.appendChild(frag); p.appendChild(b); ch.replaceWith(p); }
+        else ch.replaceWith(frag);
+        return;
+      }
+      [...wrapped.attributes].forEach(a => { if (!(wrapped.tagName === 'A' && a.name === 'href')) wrapped.removeAttribute(a.name); });
+      if (wrapped.tagName === 'A' && !/^(https?:|mailto:)/i.test(wrapped.getAttribute('href') || '')) wrapped.removeAttribute('href');
+    });
+  };
+  const root = doc.body.firstChild;
+  walk(root);
+  return root.innerHTML;
+}
+
+/* ---------- sheet ---------- */
+function loadTabs(preferTab) {
+  const url = $('url').value.trim();
+  if (!url) return;
+  $('stats').textContent = 'Connecting…';
+  run('listTabs', url).then(d => {
+    $('tab').innerHTML = d.tabs.map(t => '<option>' + esc(t) + '</option>').join('');
+    if (preferTab && d.tabs.includes(preferTab)) $('tab').value = preferTab;
+    loadRecipients();
+  }).catch(showErr);
+}
+
+function loadRecipients() {
+  const url = $('url').value.trim(), tab = $('tab').value;
+  if (!url || !tab) return;
+  $('stats').textContent = 'Loading recipients…';
+  run('loadRecipients', url, tab).then(d => {
+    recipients = d.sample; headers = d.headers; emailHeader = d.emailHeader; idx = 0;
+    $('stats').innerHTML =
+      '<b>' + d.valid + '</b> valid emails' +
+      (d.invalid ? ' · <span class="err">' + d.invalid + ' invalid</span>' : '') +
+      (d.alreadySent ? ' · ' + d.alreadySent + ' already marked SENT' : '') +
+      '<br>Email column: <b>' + esc(d.emailHeader) + '</b>';
+    $('phSelect').innerHTML = '<option value="">+ Insert field</option>' +
+      headers.map(h => '<option>' + esc(h) + '</option>').join('');
+    $('chips').innerHTML = headers.map(h => '<button class="chip" onclick="insertPh(\'' + h.replace(/'/g, "\\'") + '\')">{{' + esc(h) + '}}</button>').join('');
+    scheduleSave();
+  }).catch(showErr);
+}
+
+/* ---------- preview ---------- */
+function fill(text, data, escape) {
+  const low = {}; Object.keys(data || {}).forEach(k => low[k.toLowerCase()] = data[k]);
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, k) => {
+    const v = low[k.toLowerCase()]; const s = v == null ? '' : String(v);
+    return escape ? esc(s) : s;
+  });
+}
+function render() {
+  const r = recipients[idx] || {};
+  $('navLabel').textContent = recipients.length ? 'Recipient ' + (idx + 1) + ' of ' + recipients.length : 'No recipients loaded';
+  $('pvTo').textContent = r[emailHeader] || '—';
+  $('pvSubject').textContent = fill($('subject').value, r, false) || '—';
+  $('previewBody').innerHTML = fill(cleanHtml($('editor').innerHTML), r, true);
+}
+function step(d) { if (!recipients.length) return; idx = (idx + d + recipients.length) % recipients.length; render(); }
+
+/* ---------- send ---------- */
+function job(extra) { return Object.assign(draft(), extra || {}); }
+function ready() {
+  if (!$('url').value || !$('tab').value) { alert('Connect a Google Sheet first.'); return false; }
+  if (!$('subject').value.trim()) { alert('Subject is empty.'); return false; }
+  if (!$('editor').innerText.trim()) { alert('Body is empty.'); return false; }
+  return true;
+}
+
+function sendTest() {
+  if (!ready()) return;
+  log('Sending test…');
+  run('sendTest', job()).then(to => log('✓ Test sent to ' + to + ' (using first recipient\'s data)', 'ok')).catch(showErr);
+}
+
+async function sendAll() {
+  if (!ready()) return;
+  if (!confirm('Send "' + $('subject').value + '" to the recipients in "' + $('tab').value + '"?\n\n' +
+               'Emails left today: ' + quota + '\nAlready-SENT rows will be ' + ($('skipSent').checked ? 'skipped.' : 'emailed AGAIN.'))) return;
+
+  stopping = false;
+  $('sendBtn').disabled = true; $('stopBtn').style.display = '';
+  $('progress').style.display = 'block'; $('bar').style.width = '0';
+  let start = 0, sent = 0, failed = 0, skipped = 0, errors = [];
+  log('Sending…');
+  try {
+    while (true) {
+      const r = await run('sendBatch', job({ start, batchSize: 15, skipSent: $('skipSent').checked }));
+      sent += r.sent; failed += r.failed; skipped += r.skipped; errors = errors.concat(r.errors);
+      start = r.next;
+      $('bar').style.width = Math.round(100 * start / Math.max(1, r.total)) + '%';
+      log('Sent ' + sent + ' · Failed ' + failed + ' · Skipped ' + skipped + ' · Row ' + start + '/' + r.total);
+      if (r.quotaHit) { log('Daily Gmail quota reached. Run again tomorrow — SENT rows will be skipped.', 'err'); break; }
+      if (r.done) { log('✓ Done. Sent ' + sent + ', failed ' + failed + ', skipped ' + skipped + '.' + (errors.length ? '\n' + errors.join('\n') : ''), 'ok'); break; }
+      if (stopping) { log('Stopped. Sent ' + sent + ' so far. "Send to all" again resumes (SENT rows are skipped).', 'err'); break; }
+    }
+  } catch (e) { showErr(e); }
+  $('sendBtn').disabled = false; $('stopBtn').style.display = 'none';
+  run('getInit').then(d => { quota = d.quota; $('meta').textContent = me + ' · ' + quota + ' emails left today'; });
+  loadRecipients();
+}
+
+function clearStatus() {
+  if (!$('url').value || !$('tab').value) return;
+  if (!confirm('Clear the "Mail Status" column in this tab? Everyone will be emailed again on the next send.')) return;
+  run('clearStatus', $('url').value, $('tab').value).then(() => { log('Status cleared.', 'ok'); loadRecipients(); }).catch(showErr);
+}
+
+/* ---------- utils ---------- */
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function log(m, cls) { $('log').className = cls || ''; $('log').textContent = m; }
+function showErr(e) { log('⚠ ' + (e && e.message ? e.message : e), 'err'); $('stats').textContent && null; }
+</script>
+</body>
+</html>
