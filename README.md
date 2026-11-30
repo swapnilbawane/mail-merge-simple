@@ -12,6 +12,7 @@ Write a formatted email in a simple editor, connect any Google Sheet with names 
 - **Live preview** — step through recipients and see exactly what each person will receive.
 - **Send test to me** before sending to everyone.
 - **Safe re-runs** — each row is marked `SENT` (with a timestamp) in a `Mail Status` column. Interrupted sends resume without duplicates.
+- **Approved-domains workflow** — analyze the domains in your list, approve the ones you trust, and only those addresses are emailed. Misspelled domains (`gmai.com`, `gmial.com` …) are flagged and held back.
 - **Progress bar and Stop button**, daily quota display, invalid-email detection.
 - **Autosaved draft** — your subject, body and settings are kept between visits.
 - **Minimal permissions** — *send email as you*, *this spreadsheet only*, *show a dialog*, and *your email address*. It cannot read your inbox or any other file.
@@ -50,6 +51,18 @@ The tool lives **inside one Google Sheet** — your mailing-list sheet.
 3. Write the subject and body. Insert fields with the **+ Insert field** menu or the chips under the editor.
 4. Check the preview, click **Send test to me**, then **Send to all**.
 5. To send a *new* email to the *same* list, click **Reset status** first (otherwise rows marked `SENT` are skipped).
+
+## Avoiding misdirected email
+
+`SENT` means Gmail accepted the message, **not** that the right person received it. Misspelled domains such as `gmai.com` are often real, working mail servers, so no bounce comes back. The tool therefore uses an approve-then-send workflow:
+
+1. **Analyze domains** — creates a *Domain Check* tab listing every email domain in your list with a count, the sheet rows it appears on, and up to five of its addresses. Domains that look like a misspelling of a common one are marked `⚠ looks like gmail.com` and listed first.
+2. **Approve** — copy the domains you trust from *Domain Check* into column A of the *Approved Domains* tab (created for you). The list is kept, so later mailings only need new domains reviewed.
+3. **Send** — with *Only send to domains listed in the "Approved Domains" tab* ticked (the default), every row on an unapproved domain is held back with `HOLD: domain "…" is not in Approved Domains` in its Mail Status cell. Fix the address or approve the domain, click **Refresh**, and send again.
+
+To send to one specific held row anyway, type `APPROVED` in its Mail Status cell. If you untick the option, the tool falls back to a built-in check that holds back near-misses of common domains (edit `KNOWN_DOMAINS` in `Code.gs`).
+
+It cannot catch a wrong address on an approved domain (e.g. `priya@gmail.com` instead of `priya.s@gmail.com`). For anything sensitive, always **Send test to me** first and avoid putting personal data in bulk emails.
 
 ## Limits
 
