@@ -1,16 +1,27 @@
 /**
- * MAIL MERGE WEB APP — server side (Google Apps Script)
- * Files: Code.gs + Index.html (HTML file named exactly "Index")
- * Deploy → New deployment → Web app → Execute as: Me, Who has access: Only myself
+ * @OnlyCurrentDoc
+ *
+ * MAIL MERGE — bound to ONE Google Sheet (Google Apps Script)
+ * Files: Code.gs + Index.html (HTML file named exactly "Index") + appsscript.json
+ *
+ * Security: uses the "spreadsheets.currentonly" scope. Google only lets this
+ * script open the spreadsheet it is attached to — no other file in the account.
+ * Open it from the sheet: Mail Merge menu → Open Mail Merge.
  */
 
 const STATUS_HEADER = 'Mail Status';
 const SENT_AT_HEADER = 'Mail Sent At';
 
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('Mail Merge')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('Mail Merge')
+    .addItem('Open Mail Merge', 'openMailMerge')
+    .addToUi();
+}
+
+function openMailMerge() {
+  const html = HtmlService.createHtmlOutputFromFile('Index').setWidth(1200).setHeight(760);
+  SpreadsheetApp.getUi().showModelessDialog(html, 'Mail Merge');
 }
 
 /* ---------- account / drafts ---------- */
@@ -31,8 +42,8 @@ function saveDraft(draft) {
 
 /* ---------- sheet loading ---------- */
 
-function listTabs(url) {
-  const ss = SpreadsheetApp.openByUrl(url.trim());
+function listTabs() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   return { title: ss.getName(), tabs: ss.getSheets().map(s => s.getName()) };
 }
 
@@ -139,8 +150,9 @@ function sendBatch(job) {
 
 /* ---------- helpers ---------- */
 
+// `url` is ignored: this script can only ever access the sheet it is bound to.
 function getTab_(url, tab) {
-  const sh = SpreadsheetApp.openByUrl(url.trim()).getSheetByName(tab);
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(tab);
   if (!sh) throw new Error('Tab "' + tab + '" not found.');
   return sh;
 }
