@@ -1,5 +1,9 @@
 # Sheets Mail Merge
 
+<p align="center">
+  <img src="docs/overview.png" alt="Sheets Mail Merge: write once, personalise for everyone, send from your own Gmail" width="900">
+</p>
+
 A small, self-hosted mail merge tool for Gmail and Google Sheets, built on Google Apps Script.
 
 Write a formatted email in a simple editor, connect any Google Sheet with names and emails, preview each personalised message, and send — all from your own Google account. No third-party servers, no add-on subscriptions.
