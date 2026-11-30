@@ -60,15 +60,13 @@
   <section>
     <div class="card">
       <h2>1 · Recipients</h2>
-      <div class="row">
-        <div><label>Google Sheet link</label><input type="text" id="url" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
-        <button onclick="loadTabs()">Connect</button>
-      </div>
+      <div class="stats">Sheet: <b id="sheetTitle">…</b> <span title="This tool can only access this spreadsheet">🔒 this file only</span></div>
+      <input type="hidden" id="url" value="">
       <div class="row">
         <div><label>Tab</label><select id="tab" onchange="loadRecipients()"></select></div>
         <button onclick="loadRecipients()" title="Reload the sheet data">↻ Refresh</button>
       </div>
-      <div class="stats" id="stats">Paste a sheet link and click Connect. The sheet needs an <b>Email</b> column; every other column (Name, Batch…) can be used as a placeholder.</div>
+      <div class="stats" id="stats">Pick the tab with your mailing list. It needs an <b>Email</b> column; every other column (Name, Batch…) can be used as a placeholder.</div>
     </div>
 
     <div class="card">
@@ -148,11 +146,10 @@ run('getInit').then(d => {
   me = d.me; quota = d.quota;
   $('meta').textContent = me + ' · ' + quota + ' emails left today';
   const dr = d.draft || {};
-  $('url').value = dr.url || '';
   $('subject').value = dr.subject || '';
   $('editor').innerHTML = dr.html || '<p>Dear {{Name}},</p><p><br></p><p>Warm regards,<br>Your Name</p>';
   ['senderName','replyTo','cc','bcc'].forEach(k => $(k).value = dr[k] || '');
-  if (dr.url) loadTabs(dr.tab);
+  loadTabs(dr.tab);
   render();
 }).catch(showErr);
 
@@ -166,7 +163,7 @@ function scheduleSave() {
   $('saved').textContent = '· editing…';
   saveTimer = setTimeout(() => run('saveDraft', draft()).then(() => $('saved').textContent = '· draft saved'), 1200);
 }
-['subject','senderName','replyTo','cc','bcc','url'].forEach(id => $(id).addEventListener('input', scheduleSave));
+['subject','senderName','replyTo','cc','bcc'].forEach(id => $(id).addEventListener('input', scheduleSave));
 $('editor').addEventListener('input', scheduleSave);
 
 /* ---------- editor ---------- */
@@ -230,10 +227,8 @@ function cleanHtml(html) {
 
 /* ---------- sheet ---------- */
 function loadTabs(preferTab) {
-  const url = $('url').value.trim();
-  if (!url) return;
-  $('stats').textContent = 'Connecting…';
-  run('listTabs', url).then(d => {
+  run('listTabs').then(d => {
+    $('sheetTitle').textContent = d.title;
     $('tab').innerHTML = d.tabs.map(t => '<option>' + esc(t) + '</option>').join('');
     if (preferTab && d.tabs.includes(preferTab)) $('tab').value = preferTab;
     loadRecipients();
@@ -241,8 +236,8 @@ function loadTabs(preferTab) {
 }
 
 function loadRecipients() {
-  const url = $('url').value.trim(), tab = $('tab').value;
-  if (!url || !tab) return;
+  const url = '', tab = $('tab').value;
+  if (!tab) return;
   $('stats').textContent = 'Loading recipients…';
   run('loadRecipients', url, tab).then(d => {
     recipients = d.sample; headers = d.headers; emailHeader = d.emailHeader; idx = 0;
@@ -278,7 +273,7 @@ function step(d) { if (!recipients.length) return; idx = (idx + d + recipients.l
 /* ---------- send ---------- */
 function job(extra) { return Object.assign(draft(), extra || {}); }
 function ready() {
-  if (!$('url').value || !$('tab').value) { alert('Connect a Google Sheet first.'); return false; }
+  if (!$('tab').value) { alert('Pick the tab with your mailing list first.'); return false; }
   if (!$('subject').value.trim()) { alert('Subject is empty.'); return false; }
   if (!$('editor').innerText.trim()) { alert('Body is empty.'); return false; }
   return true;
@@ -318,7 +313,7 @@ async function sendAll() {
 }
 
 function clearStatus() {
-  if (!$('url').value || !$('tab').value) return;
+  if (!$('tab').value) return;
   if (!confirm('Clear the "Mail Status" column in this tab? Everyone will be emailed again on the next send.')) return;
   run('clearStatus', $('url').value, $('tab').value).then(() => { log('Status cleared.', 'ok'); loadRecipients(); }).catch(showErr);
 }
