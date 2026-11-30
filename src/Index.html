@@ -121,7 +121,21 @@
     </div>
 
     <div class="card">
-      <h2>4 · Send</h2>
+      <h2>4 · Approve domains</h2>
+      <div class="stats">
+        <b>1.</b> Click <b>Analyze domains</b> → a "Domain Check" tab lists every email domain with counts.<br>
+        <b>2.</b> Copy the domains you trust into the "Approved Domains" tab (column A).<br>
+        <b>3.</b> Click <b>Refresh</b> here, then send. Only approved domains are emailed.
+      </div>
+      <div class="actions">
+        <button onclick="analyzeDomains()">Analyze domains</button>
+        <span class="stats" id="domStat"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>5 · Send</h2>
+      <label class="check"><input type="checkbox" id="onlyApproved" checked onchange="render()"> Only send to domains listed in the "Approved Domains" tab</label>
       <label class="check"><input type="checkbox" id="skipSent" checked> Skip rows already marked SENT in the sheet</label>
       <div class="actions">
         <button onclick="sendTest()">Send test to me</button>
@@ -136,7 +150,7 @@
 </main>
 
 <script>
-let recipients = [], headers = [], emailHeader = 'Email', idx = 0, stopping = false, me = '', quota = 0, saveTimer;
+let approvedSet = new Set(), flaggedSet = new Set(), recipients = [], headers = [], emailHeader = 'Email', idx = 0, stopping = false, me = '', quota = 0, saveTimer;
 const $ = id => document.getElementById(id);
 const run = (fn, ...args) => new Promise((res, rej) =>
   google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
@@ -240,12 +254,21 @@ function loadRecipients() {
   if (!tab) return;
   $('stats').textContent = 'Loading recipients…';
   run('loadRecipients', url, tab).then(d => {
+    flaggedSet = new Set(d.flagged.map(f => f.email.toLowerCase()));
+    approvedSet = new Set(d.approvedDomains); window.notApproved = d.notApproved;
     recipients = d.sample; headers = d.headers; emailHeader = d.emailHeader; idx = 0;
     $('stats').innerHTML =
       '<b>' + d.valid + '</b> valid emails' +
       (d.invalid ? ' · <span class="err">' + d.invalid + ' invalid</span>' : '') +
       (d.alreadySent ? ' · ' + d.alreadySent + ' already marked SENT' : '') +
-      '<br>Email column: <b>' + esc(d.emailHeader) + '</b>';
+      '<br>Email column: <b>' + esc(d.emailHeader) + '</b>' +
+      '<br>On approved domains: <b>' + (d.valid - d.notApproved) + '</b> of ' + d.valid +
+      (d.approvedDomains.length ? '' : ' <span class="err">— "Approved Domains" tab is empty or missing</span>') +
+      (d.flaggedCount ? '<div class="err" style="margin-top:8px"><b>⚠ ' + d.flaggedCount + ' address(es) look misspelled and will NOT be sent:</b><br>' +
+        d.flagged.slice(0, 10).map(f => esc(f.email) + ' → ' + esc(f.suggestion)).join('<br>') +
+        (d.flaggedCount > 10 ? '<br>…and ' + (d.flaggedCount - 10) + ' more' : '') +
+        '<br><span style="color:#5f6368">Fix them in the sheet and click Refresh. If an address is correct, type APPROVED in its Mail Status cell.</span></div>' : '');
+    window.flaggedCount = d.flaggedCount;
     $('phSelect').innerHTML = '<option value="">+ Insert field</option>' +
       headers.map(h => '<option>' + esc(h) + '</option>').join('');
     $('chips').innerHTML = headers.map(h => '<button class="chip" onclick="insertPh(\'' + h.replace(/'/g, "\\'") + '\')">{{' + esc(h) + '}}</button>').join('');
@@ -264,7 +287,10 @@ function fill(text, data, escape) {
 function render() {
   const r = recipients[idx] || {};
   $('navLabel').textContent = recipients.length ? 'Recipient ' + (idx + 1) + ' of ' + recipients.length : 'No recipients loaded';
-  $('pvTo').textContent = r[emailHeader] || '—';
+  const em = r[emailHeader] || '';
+  const dom = em.toLowerCase().split('@')[1] || '';
+  const bad = em && ($('onlyApproved').checked ? !approvedSet.has(dom) : flaggedSet.has(em.toLowerCase()));
+  $('pvTo').innerHTML = em ? (bad ? '<span class="err">' + esc(em) + ($('onlyApproved').checked ? ' ⚠ domain not approved — will not be sent' : ' ⚠ looks misspelled — will not be sent') + '</span>' : esc(em)) : '—';
   $('pvSubject').textContent = fill($('subject').value, r, false) || '—';
   $('previewBody').innerHTML = fill(cleanHtml($('editor').innerHTML), r, true);
 }
@@ -288,22 +314,22 @@ function sendTest() {
 async function sendAll() {
   if (!ready()) return;
   if (!confirm('Send "' + $('subject').value + '" to the recipients in "' + $('tab').value + '"?\n\n' +
-               'Emails left today: ' + quota + '\nAlready-SENT rows will be ' + ($('skipSent').checked ? 'skipped.' : 'emailed AGAIN.'))) return;
+               'Emails left today: ' + quota + (($('onlyApproved').checked ? window.notApproved : window.flaggedCount) ? '\nHeld back (' + ($('onlyApproved').checked ? 'domain not approved' : 'look misspelled') + '): ' + ($('onlyApproved').checked ? window.notApproved : window.flaggedCount) : '') + '\nAlready-SENT rows will be ' + ($('skipSent').checked ? 'skipped.' : 'emailed AGAIN.'))) return;
 
   stopping = false;
   $('sendBtn').disabled = true; $('stopBtn').style.display = '';
   $('progress').style.display = 'block'; $('bar').style.width = '0';
-  let start = 0, sent = 0, failed = 0, skipped = 0, errors = [];
+  let start = 0, sent = 0, failed = 0, skipped = 0, flagged = 0, held = 0, errors = [];
   log('Sending…');
   try {
     while (true) {
-      const r = await run('sendBatch', job({ start, batchSize: 15, skipSent: $('skipSent').checked }));
-      sent += r.sent; failed += r.failed; skipped += r.skipped; errors = errors.concat(r.errors);
+      const r = await run('sendBatch', job({ start, batchSize: 15, skipSent: $('skipSent').checked, onlyApproved: $('onlyApproved').checked }));
+      sent += r.sent; failed += r.failed; skipped += r.skipped; flagged += r.flagged; held += r.held; errors = errors.concat(r.errors);
       start = r.next;
       $('bar').style.width = Math.round(100 * start / Math.max(1, r.total)) + '%';
-      log('Sent ' + sent + ' · Failed ' + failed + ' · Skipped ' + skipped + ' · Row ' + start + '/' + r.total);
+      log('Sent ' + sent + ' · Failed ' + failed + ' · Skipped ' + skipped + ((flagged + held) ? ' · Held back ' + (flagged + held) : '') + ' · Row ' + start + '/' + r.total);
       if (r.quotaHit) { log('Daily Gmail quota reached. Run again tomorrow — SENT rows will be skipped.', 'err'); break; }
-      if (r.done) { log('✓ Done. Sent ' + sent + ', failed ' + failed + ', skipped ' + skipped + '.' + (errors.length ? '\n' + errors.join('\n') : ''), 'ok'); break; }
+      if (r.done) { log('✓ Done. Sent ' + sent + ', failed ' + failed + ', skipped ' + skipped + ((flagged + held) ? ', held back ' + (flagged + held) + ' (see Mail Status)' : '') + '.' + (errors.length ? '\n' + errors.join('\n') : ''), 'ok'); break; }
       if (stopping) { log('Stopped. Sent ' + sent + ' so far. "Send to all" again resumes (SENT rows are skipped).', 'err'); break; }
     }
   } catch (e) { showErr(e); }
@@ -316,6 +342,16 @@ function clearStatus() {
   if (!$('tab').value) return;
   if (!confirm('Clear the "Mail Status" column in this tab? Everyone will be emailed again on the next send.')) return;
   run('clearStatus', $('url').value, $('tab').value).then(() => { log('Status cleared.', 'ok'); loadRecipients(); }).catch(showErr);
+}
+
+/* ---------- domains ---------- */
+function analyzeDomains() {
+  if (!$('tab').value) return;
+  $('domStat').textContent = 'Analyzing…';
+  run('analyzeDomains', '', $('tab').value).then(d => {
+    $('domStat').innerHTML = '✓ "Domain Check" tab created: <b>' + d.domains + '</b> domains · ' +
+      (d.flagged ? '<span class="err">' + d.flagged + ' ⚠ look misspelled</span> · ' : '') + d.fresh + ' new · ' + d.approved + ' approved.';
+  }).catch(e => { $('domStat').textContent = ''; showErr(e); });
 }
 
 /* ---------- utils ---------- */

@@ -58,12 +58,22 @@ function loadRecipients(url, tab) {
   if (emailCol < 0) throw new Error('No email column found. Name a column header "Email".');
   const statusCol = headers.indexOf(STATUS_HEADER);
 
-  let valid = 0, invalid = 0, alreadySent = 0;
+  const approved = new Set(getApproved_());
+  let valid = 0, invalid = 0, alreadySent = 0, notApproved = 0;
+  const flagged = [];
   rows.forEach(r => {
     const e = String(r[emailCol] || '').trim();
     if (!e) return;
-    if (isValidEmail_(e)) valid++; else invalid++;
-    if (statusCol >= 0 && String(r[statusCol]).startsWith('SENT')) alreadySent++;
+    const st = statusCol >= 0 ? String(r[statusCol]) : '';
+    if (isValidEmail_(e)) {
+      valid++;
+      if (!approved.has(domainOf_(e))) notApproved++;
+      if (!st.startsWith('SENT') && st !== 'APPROVED' && !approved.has(domainOf_(e))) {
+        const t = checkTypo_(e);
+        if (t) flagged.push({ email: e, suggestion: t.suggestion });
+      }
+    } else invalid++;
+    if (st.startsWith('SENT')) alreadySent++;
   });
 
   return {
@@ -71,7 +81,8 @@ function loadRecipients(url, tab) {
     emailHeader: headers[emailCol],
     // rows as objects for live preview (first 500 is plenty)
     sample: rows.slice(0, 500).filter(r => String(r[emailCol]).trim()).map(r => toObj_(headers, r)),
-    totalRows: rows.length, valid, invalid, alreadySent
+    totalRows: rows.length, valid, invalid, alreadySent, flagged: flagged.slice(0, 100), flaggedCount: flagged.length,
+    approvedDomains: Array.from(approved), notApproved
   };
 }
 
@@ -83,6 +94,73 @@ function clearStatus(url, tab) {
     if (c >= 0 && sh.getLastRow() > 1) sh.getRange(2, c + 1, sh.getLastRow() - 1, 1).clearContent();
   });
   return true;
+}
+
+/* ---------- domain approval ---------- */
+
+const DOMAINS_TAB = 'Domain Check';
+const APPROVED_TAB = 'Approved Domains';
+
+function domainOf_(email) { return String(email).trim().toLowerCase().split('@')[1] || ''; }
+
+/** Domains listed in column A of the "Approved Domains" tab (header in row 1). */
+function getApproved_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(APPROVED_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues()
+    .map(r => String(r[0]).trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+}
+
+/** Step 1: writes every domain in the mailing list, with counts, to the "Domain Check" tab. */
+function analyzeDomains(url, tab) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const values = getTab_(url, tab).getDataRange().getDisplayValues();
+  const headers = values[0].map(h => String(h).trim());
+  const emailCol = findCol_(headers, ['email', 'e-mail', 'email id', 'mail', 'email address']);
+  if (emailCol < 0) throw new Error('No email column found.');
+
+  const approved = new Set(getApproved_());
+  const map = {};
+  values.slice(1).forEach((r, i) => {
+    const e = String(r[emailCol] || '').trim();
+    if (!e || !isValidEmail_(e)) return;
+    const d = domainOf_(e);
+    if (!map[d]) map[d] = { count: 0, emails: [], rows: [] };
+    map[d].count++;
+    map[d].emails.push(e);
+    map[d].rows.push(i + 2); // sheet row number (row 1 is the header)
+  });
+  const list = (arr, max, sep) => arr.slice(0, max).join(sep) + (arr.length > max ? ' … +' + (arr.length - max) + ' more' : '');
+
+  const rows = Object.keys(map).map(d => {
+    const typo = approved.has(d) ? null : typoDomain_(d);
+    return { d, count: map[d].count, rows: list(map[d].rows, 30, ', '), emails: list(map[d].emails, 5, ', '),
+             rank: approved.has(d) ? 2 : (typo ? 0 : 1),
+             status: approved.has(d) ? 'Approved ✓' : (typo ? '⚠ looks like ' + typo : 'NEW — review') };
+  }).sort((a, b) => a.rank - b.rank || b.count - a.count || a.d.localeCompare(b.d));
+
+  let out = ss.getSheetByName(DOMAINS_TAB) || ss.insertSheet(DOMAINS_TAB);
+  out.clear();
+  const data = [['Domain', 'Emails', 'Status', 'Sheet rows', 'Addresses (first 5)']].concat(rows.map(r => [r.d, r.count, r.status, r.rows, r.emails]));
+  out.getRange(1, 1, data.length, 5).setValues(data);
+  out.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#e8eaed');
+  out.setFrozenRows(1);
+
+  if (!ss.getSheetByName(APPROVED_TAB)) {
+    const ap = ss.insertSheet(APPROVED_TAB);
+    ap.getRange(1, 1).setValue('Domain').setFontWeight('bold').setBackground('#e8eaed');
+    ap.getRange(1, 3).setValue('Copy the domains you trust from the "Domain Check" tab into column A (one per row, e.g. gmail.com).');
+  }
+  ss.setActiveSheet(out);
+
+  return {
+    domains: rows.length,
+    flagged: rows.filter(r => r.rank === 0).length,
+    fresh: rows.filter(r => r.rank === 1).length,
+    approved: rows.filter(r => r.rank === 2).length,
+    emails: rows.reduce((s, r) => s + r.count, 0)
+  };
 }
 
 /* ---------- sending ---------- */
@@ -101,6 +179,10 @@ function sendTest(job) {
  */
 function sendBatch(job) {
   const sh = getTab_(job.url, job.tab);
+  const approvedSet = job.onlyApproved ? new Set(getApproved_()) : null;
+  if (approvedSet && approvedSet.size === 0) {
+    throw new Error('The "' + APPROVED_TAB + '" tab is empty. Click "Analyze domains", then copy the domains you trust into it.');
+  }
   const lock = LockService.getUserLock();
   lock.waitLock(20000);
   try {
@@ -111,7 +193,7 @@ function sendBatch(job) {
     const emailCol = findCol_(headers, ['email', 'e-mail', 'email id', 'mail', 'email address']);
 
     let quota = MailApp.getRemainingDailyQuota();
-    const res = { sent: 0, failed: 0, skipped: 0, errors: [] };
+    const res = { sent: 0, failed: 0, skipped: 0, flagged: 0, held: 0, errors: [] };
     let i = job.start;
     const end = Math.min(rows.length, job.start + (job.batchSize || 15));
 
@@ -123,8 +205,16 @@ function sendBatch(job) {
       if (quota <= 0) { res.quotaHit = true; break; }
 
       let status;
+      const override = String(r[statusCol]) === 'APPROVED';
+      const typo = isValidEmail_(email) && !override && !approvedSet ? checkTypo_(email) : null;
       if (!isValidEmail_(email)) {
         status = 'ERROR: invalid email'; res.failed++;
+      } else if (approvedSet && !override && !approvedSet.has(domainOf_(email))) {
+        status = 'HOLD: domain "' + domainOf_(email) + '" is not in ' + APPROVED_TAB;
+        res.held++;
+      } else if (typo) {
+        status = 'CHECK: did you mean ' + typo.suggestion + '? Fix the email, or type APPROVED here to send anyway';
+        res.flagged++;
       } else {
         try {
           const msg = build_(job, toObj_(headers, r));
@@ -136,7 +226,7 @@ function sendBatch(job) {
         }
       }
       sh.getRange(i + 2, statusCol + 1).setValue(status);
-      sh.getRange(i + 2, sentAtCol + 1).setValue(new Date());
+      sh.getRange(i + 2, sentAtCol + 1).setValue(status === 'SENT' ? new Date() : '');
       SpreadsheetApp.flush();
     }
     res.next = i;
@@ -178,6 +268,43 @@ function toObj_(headers, row) {
   const o = {};
   headers.forEach((h, i) => { if (h) o[h] = row[i]; });
   return o;
+}
+
+/* ---------- typo protection ---------- */
+// Domains we consider correct. An address whose domain is NOT in this list but is
+// 1-2 typed characters away from one of them (gmai.com, gmial.com, gmail.co ...) is
+// held back for review instead of being sent. Add your own organisation's domains here.
+// To send to a flagged row anyway, type APPROVED in its Mail Status cell.
+const KNOWN_DOMAINS = [
+  'gmail.com','googlemail.com','yahoo.com','yahoo.in','yahoo.co.in','yahoo.co.uk','ymail.com',
+  'outlook.com','outlook.in','hotmail.com','hotmail.co.uk','hotmail.in','live.com','live.in','msn.com',
+  'rediffmail.com','icloud.com','me.com','protonmail.com','proton.me','aol.com','zoho.com','gmx.com'
+  // , 'yourorganisation.org'   <- add your own organisation's domain(s) here
+];
+
+function lev_(a, b) {
+  const m = a.length, n = b.length, d = [];
+  for (let i = 0; i <= m; i++) { d[i] = [i]; }
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[m][n];
+}
+
+/** Returns the known domain this one looks like a misspelling of, else null. */
+function typoDomain_(domain) {
+  if (!domain || KNOWN_DOMAINS.indexOf(domain) >= 0) return null;
+  let best = null, bestDist = 3;
+  KNOWN_DOMAINS.forEach(k => { const dist = lev_(domain, k); if (dist < bestDist) { bestDist = dist; best = k; } });
+  return best;
+}
+
+/** Returns { suggestion } if the address looks like a misspelled common domain, else null. */
+function checkTypo_(email) {
+  const parts = email.toLowerCase().split('@');
+  const best = typoDomain_(parts[1]);
+  return best ? { suggestion: parts[0] + '@' + best } : null;
 }
 
 function isValidEmail_(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
